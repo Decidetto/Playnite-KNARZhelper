@@ -17,8 +17,9 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// Downloads all screenshots in the group.
         /// </summary>
         /// <param name="thumbNailHeight">Height of the thumbnails that will be generated</param>
+        /// <param name="cancellationToken">Token that stops the downloads.</param>
         /// <returns>True if new screenshots were downloaded.</returns>
-        public async Task<bool> DownloadAsync(int thumbNailHeight)
+        public async Task<bool> DownloadAsync(int thumbNailHeight, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -27,10 +28,10 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 var throttler = new SemaphoreSlim(initialCount: maxParallel);
                 var tasks = Screenshots.Select(async screenshot =>
                 {
-                    await throttler.WaitAsync();
+                    await throttler.WaitAsync(cancellationToken);
                     try
                     {
-                        var response = await screenshot.DownloadAsync(BasePath);
+                        var response = await screenshot.DownloadAsync(BasePath, cancellationToken);
                         response |= await screenshot.GenerateThumbnailAsync(thumbNailHeight);
                         bag.Add(response);
                     }
@@ -47,6 +48,10 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 }
 
                 return bag.Any(x => x);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -69,8 +74,9 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// <param name="alwaysCreateThumbnails">
         /// Flag to always create thumbnails, even if they already exist
         /// </param>
+        /// <param name="cancellationToken">Token checked between screenshots.</param>
         /// <returns>True if new thumbnails were generated.</returns>
-        public async Task<bool> RefreshThumbnailsAsync(int thumbNailHeight, bool replaceExisting = true, bool alwaysCreateThumbnails = false)
+        public async Task<bool> RefreshThumbnailsAsync(int thumbNailHeight, bool replaceExisting = true, bool alwaysCreateThumbnails = false, CancellationToken cancellationToken = default)
         {
             var generated = false;
 
@@ -78,8 +84,13 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             {
                 foreach (var screenshot in Screenshots)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     generated |= await screenshot.GenerateThumbnailAsync(thumbNailHeight, replaceExisting, alwaysCreateThumbnails, BasePath);
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -60,8 +61,9 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// Downloads the screenshot to the specified path.
         /// </summary>
         /// <param name="path">Path to the folder where the screenshot will be downloaded.</param>
+        /// <param name="cancellationToken">Token that aborts the download.</param>
         /// <returns>True if new screenshots were downloaded.</returns>
-        public async Task<bool> DownloadAsync(string path)
+        public async Task<bool> DownloadAsync(string path, CancellationToken cancellationToken = default)
         {
             if (!PathIsUrl || IsDownloaded)
             {
@@ -71,10 +73,14 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             try
             {
                 path = GetDownloadPath(path);
-                var image = await FileDownloader.Instance().DownloadFileAsync(path, new Uri(Path));
+                var image = await FileDownloader.Instance().DownloadFileAsync(path, new Uri(Path), cancellationToken);
                 DownloadedPath = image.FullName;
 
                 return true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception exception)
             {

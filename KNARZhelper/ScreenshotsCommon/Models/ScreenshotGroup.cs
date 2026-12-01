@@ -3,6 +3,8 @@ using Playnite.SDK.Data;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
+using System.Threading;
 
 namespace KNARZhelper.ScreenshotsCommon.Models
 {
@@ -206,9 +208,11 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         }
 
         /// <summary>
-        /// Saves the ScreenshotGroup to its associated JSON file.
+        /// Saves the ScreenshotGroup to its associated JSON file. The write is atomic: a failure or
+        /// cancellation leaves the previous file intact.
         /// </summary>
-        public void Save()
+        /// <param name="cancellationToken">Cancels the save before the file is replaced.</param>
+        public void Save(CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(FileName))
             {
@@ -216,7 +220,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             }
 
             var serializedData = Serialization.ToJson(this, true);
-            FileHelper.WriteStringToFile(FileName, serializedData, true);
+            FileHelper.WriteAllBytesAtomic(FileName, Encoding.UTF8.GetBytes(serializedData), cancellationToken);
         }
 
         /// <summary>

@@ -2,6 +2,7 @@
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace KNARZhelper.FilesCommon
 {
@@ -121,6 +122,61 @@ namespace KNARZhelper.FilesCommon
             var filePath = Path.Combine(@this.Directory.FullName, newName);
 
             @this.MoveTo(filePath);
+        }
+
+        /// <summary>
+        /// Writes the bytes to a temporary file in the same folder and then replaces the target
+        /// with it, so the target is never left half-written. A failure or cancellation before the
+        /// commit leaves the old file untouched and deletes the temporary file.
+        /// </summary>
+        /// <param name="path">The file path to write to.</param>
+        /// <param name="bytes">The content to write.</param>
+        /// <param name="cancellationToken">Checked once more right before the commit.</param>
+        public static void WriteAllBytesAtomic(string path, byte[] bytes, CancellationToken cancellationToken)
+        {
+            var tempPath = FixPathLength($"{path}.{Guid.NewGuid():N}.tmp");
+            path = FixPathLength(path);
+
+            PrepareSaveFile(path, false);
+
+            try
+            {
+                File.WriteAllBytes(tempPath, bytes);
+
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (File.Exists(path))
+                {
+                    File.Replace(tempPath, path, null);
+                }
+                else
+                {
+                    File.Move(tempPath, path);
+                }
+            }
+            finally
+            {
+                // After a successful commit the temp file no longer exists.
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Logged, not thrown, so the exception that ended the write keeps propagating.
+                    try
+                    {
+                        Log.Error(ex, $"Failed to delete {tempPath}");
+                    }
+                    catch
+                    {
+                        // The logger itself failed (e.g. no Playnite host); nothing left to report to.
+                    }
+                }
+            }
         }
 
         /// <summary>

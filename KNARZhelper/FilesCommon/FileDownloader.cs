@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace KNARZhelper.FilesCommon
@@ -52,10 +53,11 @@ namespace KNARZhelper.FilesCommon
         /// The relative or absolute path to the directory including the filename to be used.
         /// </param>
         /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>FileInfo of the downloaded file</returns>
-        public async Task<FileInfo> DownloadFileAsync(string directoryPath, Uri uri)
+        public async Task<FileInfo> DownloadFileAsync(string directoryPath, Uri uri, CancellationToken cancellationToken = default)
         {
-            File.WriteAllBytes(directoryPath, await DownloadFileAsync(uri));
+            File.WriteAllBytes(directoryPath, await DownloadFileAsync(uri, cancellationToken));
 
             return new FileInfo(directoryPath);
         }
@@ -64,15 +66,21 @@ namespace KNARZhelper.FilesCommon
         /// Downloads a file asynchronously from the <paramref name="uri"/> and returns it as a byte array.
         /// </summary>
         /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>Byte array of the downloaded file</returns>
-        public async Task<byte[]> DownloadFileAsync(Uri uri)
+        public async Task<byte[]> DownloadFileAsync(Uri uri, CancellationToken cancellationToken = default)
         {
             if (_disposed)
             {
                 InitHttpClient();
             }
 
-            return await _httpClient.GetByteArrayAsync(uri);
+            using (var response = await _httpClient.GetAsync(uri, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+
+                return await response.Content.ReadAsByteArrayAsync();
+            }
         }
 
         private void InitHttpClient(HttpClient httpClient = null)

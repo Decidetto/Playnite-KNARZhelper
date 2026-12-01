@@ -2,6 +2,7 @@
 using KNARZhelper.WebCommon.Models;
 using System;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace KNARZhelper.WebCommon
@@ -37,14 +38,15 @@ namespace KNARZhelper.WebCommon
         /// Content to check for. Is used to determine if the returned document is valid. For
         /// LoadFromBrowser it also is used to determine if the document is fully loaded
         /// </param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>Loading result</returns>
-        public static async Task<UrlLoadResult> LoadHtmlDocumentAsync(string url, bool allowRedirects = false, bool needDocument = true, string checkForContent = "")
+        public static async Task<UrlLoadResult> LoadHtmlDocumentAsync(string url, bool allowRedirects = false, bool needDocument = true, string checkForContent = "", CancellationToken cancellationToken = default)
         {
             var result = new UrlLoadResult();
 
             try
             {
-                result = await LoadHtmlDocumentSimpleAsync(url, allowRedirects, checkForContent);
+                result = await LoadHtmlDocumentSimpleAsync(url, allowRedirects, checkForContent, cancellationToken);
 
                 if (result.PageText.IsNullOrEmpty())
                 {
@@ -54,6 +56,10 @@ namespace KNARZhelper.WebCommon
                 }
 
                 result.PageTitle = WebHelper.GetPageTitle(result.PageText);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception exception)
             {
@@ -67,8 +73,9 @@ namespace KNARZhelper.WebCommon
         /// Creates a new instance of HtmlWeb with some default settings.
         /// </summary>
         /// <param name="allowRedirects">If true, redirects are allowed</param>
+        /// <param name="onRequest">Optional callback that receives each request before it is sent</param>
         /// <returns>Configured HtmlWeb instance</returns>
-        private static HtmlWeb GetHtmlWeb(bool allowRedirects, TaskCompletionSource<HttpWebResponse> postTask = null)
+        private static HtmlWeb GetHtmlWeb(bool allowRedirects, TaskCompletionSource<HttpWebResponse> postTask = null, Action<HttpWebRequest> onRequest = null)
         {
             var web = new HtmlWeb
             {
@@ -77,16 +84,18 @@ namespace KNARZhelper.WebCommon
                 UserAgent = WebHelper.AgentString
             };
 
-            if (allowRedirects)
+            web.PreRequest = delegate (HttpWebRequest request)
             {
-                web.PreRequest = delegate (HttpWebRequest request)
+                if (allowRedirects)
                 {
                     request.AllowAutoRedirect = allowRedirects;
                     request.KeepAlive = false;
                     request.Timeout = 10 * 1000;
-                    return true;
-                };
-            }
+                }
+
+                onRequest?.Invoke(request);
+                return true;
+            };
 
             if (postTask != null)
             {
@@ -108,17 +117,27 @@ namespace KNARZhelper.WebCommon
         /// Content to check for. If the document doesn't contain this content, it's considered the
         /// wrong page.
         /// </param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>the url load result</returns>
-        private static async Task<UrlLoadResult> LoadHtmlDocumentSimpleAsync(string url, bool allowRedirects = false, string checkForContent = "")
+        private static async Task<UrlLoadResult> LoadHtmlDocumentSimpleAsync(string url, bool allowRedirects = false, string checkForContent = "", CancellationToken cancellationToken = default)
         {
             var result = new UrlLoadResult();
+            var registration = default(CancellationTokenRegistration);
 
             try
             {
                 var tcs = new TaskCompletionSource<HttpWebResponse>();
-                var htmlWeb = GetHtmlWeb(allowRedirects, tcs);
+                // Registering on an already cancelled token aborts the request at once.
+                var htmlWeb = GetHtmlWeb(allowRedirects, tcs, request => registration = cancellationToken.Register(request.Abort));
 
-                result.PageText = htmlWeb.Load(url).DocumentNode.InnerHtml;
+                try
+                {
+                    result.PageText = htmlWeb.Load(url).DocumentNode.InnerHtml;
+                }
+                finally
+                {
+                    registration.Dispose();
+                }
 
                 var httpWebResponse = await tcs.Task;
 
@@ -127,6 +146,14 @@ namespace KNARZhelper.WebCommon
                     : httpWebResponse.StatusCode;
 
                 result.ResponseUrl = httpWebResponse?.ResponseUri?.AbsoluteUri;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (WebException ex) when (ex.Status == WebExceptionStatus.RequestCanceled && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
             }
             catch (Exception exception)
             {
