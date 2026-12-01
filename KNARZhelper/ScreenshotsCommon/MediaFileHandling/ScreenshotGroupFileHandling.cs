@@ -1,5 +1,5 @@
-﻿using System;
-using System.Collections.Concurrent;
+﻿using KNARZhelper.FilesCommon;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -14,51 +14,46 @@ namespace KNARZhelper.ScreenshotsCommon.Models
     public partial class ScreenshotGroup : ObservableObject
     {
         /// <summary>
-        /// Downloads all screenshots in the group.
+        /// Caches the thumbnails of all web screenshots in the group, at most four at once. The
+        /// caller saves the group.
         /// </summary>
-        /// <param name="thumbNailHeight">Height of the thumbnails that will be generated</param>
-        /// <param name="cancellationToken">Token that stops the downloads.</param>
-        /// <returns>True if new screenshots were downloaded.</returns>
-        public async Task<bool> DownloadAsync(int thumbNailHeight, CancellationToken cancellationToken = default)
+        /// <param name="thumbNailHeight">Height of shrunk thumbnails.</param>
+        /// <param name="replaceExisting">Fetch again even if a thumbnail exists.</param>
+        /// <param name="downloader">Downloader used for the requests.</param>
+        /// <param name="cancellationToken">Token that stops the fetches.</param>
+        /// <returns>True if any thumbnail changed.</returns>
+        public async Task<bool> CacheThumbnailsAsync(int thumbNailHeight, bool replaceExisting, FileDownloader downloader, CancellationToken cancellationToken)
         {
-            try
+            using (var throttler = new SemaphoreSlim(4))
             {
-                var bag = new ConcurrentBag<bool>();
-                var maxParallel = 4;
-                var throttler = new SemaphoreSlim(initialCount: maxParallel);
-                var tasks = Screenshots.Select(async screenshot =>
+                var results = await Task.WhenAll(Screenshots.Where(s => s.PathIsUrl).ToList().Select(async screenshot =>
                 {
                     await throttler.WaitAsync(cancellationToken);
                     try
                     {
-                        var response = await screenshot.DownloadAsync(BasePath, cancellationToken);
-                        response |= await screenshot.GenerateThumbnailAsync(thumbNailHeight);
-                        bag.Add(response);
+                        return await screenshot.CacheThumbnailAsync(BasePath, thumbNailHeight, replaceExisting, downloader, cancellationToken);
                     }
                     finally
                     {
                         throttler.Release();
                     }
-                });
-                await Task.WhenAll(tasks);
+                }));
 
-                if (bag.Count > 0)
-                {
-                    Save();
-                }
+                return results.Any(r => r);
+            }
+        }
 
-                return bag.Any(x => x);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex);
+        /// <summary>
+        /// Clears the legacy <see cref="Screenshot.DownloadedPath"/> of all screenshots.
+        /// </summary>
+        /// <returns>True if any screenshot still had one.</returns>
+        public bool ClearLegacyDownloads()
+        {
+            var legacy = Screenshots.Where(s => s.DownloadedPath != null).ToList();
 
-                return false;
-            }
+            legacy.ForEach(s => s.DownloadedPath = null);
+
+            return legacy.Count > 0;
         }
 
         /// <summary>
@@ -67,16 +62,14 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         public void OpenContainingFolder() => Process.Start("explorer.exe", BasePath);
 
         /// <summary>
-        /// Creates thumbnails to all screenshots in the group and regenerates already existing ones.
+        /// Builds the thumbnails of all local screenshots in the group into its base path. The
+        /// caller saves the group.
         /// </summary>
         /// <param name="thumbNailHeight">Height of the thumbnails that will be generated</param>
         /// <param name="replaceExisting">Flag to replace existing thumbnails</param>
-        /// <param name="alwaysCreateThumbnails">
-        /// Flag to always create thumbnails, even if they already exist
-        /// </param>
-        /// <param name="cancellationToken">Token checked between screenshots.</param>
-        /// <returns>True if new thumbnails were generated.</returns>
-        public async Task<bool> RefreshThumbnailsAsync(int thumbNailHeight, bool replaceExisting = true, bool alwaysCreateThumbnails = false, CancellationToken cancellationToken = default)
+        /// <param name="cancellationToken">Token checked between screenshots and before each write.</param>
+        /// <returns>True if any thumbnail changed.</returns>
+        public async Task<bool> RefreshThumbnailsAsync(int thumbNailHeight, bool replaceExisting, CancellationToken cancellationToken)
         {
             var generated = false;
 
@@ -85,7 +78,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 foreach (var screenshot in Screenshots)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    generated |= await screenshot.GenerateThumbnailAsync(thumbNailHeight, replaceExisting, alwaysCreateThumbnails, BasePath);
+                    generated |= await screenshot.GenerateThumbnailAsync(BasePath, thumbNailHeight, replaceExisting, cancellationToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -96,8 +89,6 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             {
                 Log.Error(ex);
             }
-
-            Save();
 
             return generated;
         }

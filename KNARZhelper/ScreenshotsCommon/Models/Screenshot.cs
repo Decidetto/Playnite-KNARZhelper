@@ -110,22 +110,22 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         }
 
         /// <summary>
-        /// Gets the display path for the screenshot. If the screenshot is downloaded, it returns
-        /// the downloaded path; otherwise, it returns the original path.
+        /// Gets the display path for the screenshot: the original path or URL.
         /// </summary>
         [DontSerialize]
-        public string DisplayPath => IsDownloaded ? DownloadedPath : Path;
+        public string DisplayPath => Path;
 
         /// <summary>
-        /// Gets the path to the thumbnail image to display, based on the download and availability status.
+        /// Gets the cached thumbnail to display. Without one it's null for web screenshots and the
+        /// file itself for local ones, so it never is a URL.
         /// </summary>
         [DontSerialize]
         public string DisplayThumbnail => !string.IsNullOrEmpty(DownloadedThumbnailPath)
-            ? DownloadedThumbnailPath : !string.IsNullOrEmpty(ThumbnailPath)
-            ? ThumbnailPath : DisplayPath;
+            ? DownloadedThumbnailPath : PathIsUrl ? null : Path;
 
         /// <summary>
-        /// Gets or sets the file path where the downloaded screenshot is stored.
+        /// Legacy file path of a downloaded full-res screenshot. Only read from old JSON so the
+        /// job can clear it; never used for display.
         /// </summary>
         [SerializationPropertyName("downloadedPath")]
         public string DownloadedPath
@@ -159,20 +159,6 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         }
 
         /// <summary>
-        /// Specifies whether the screenshot has been downloaded.
-        /// </summary>
-        [DontSerialize]
-        public bool IsDownloaded => !string.IsNullOrEmpty(DownloadedPath);
-
-        /// <summary>
-        /// Determines if the media type of the screenshot is a video (e.g., PromoVideo or
-        /// PrivateVideo). We return false if the path is a https url, since the MedtaElement can't
-        /// play those and crashes Playnite in the process.
-        /// </summary>
-        [DontSerialize]
-        public bool IsVideo => _type.IsOneOf(MediaType.PromoVideo, MediaType.PrivateVideo) && !(DisplayPath?.StartsWith("https") ?? false);
-
-        /// <summary>
         /// Name of the screenshot.
         /// </summary>
         [SerializationPropertyName("name")]
@@ -197,6 +183,13 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// </summary>
         [DontSerialize]
         public bool PathIsUrl => !string.IsNullOrEmpty(Path) && Path.IsValidHttpUrl();
+
+        /// <summary>
+        /// Gets the image for the large details preview: the cached thumbnail for web screenshots,
+        /// so full-res is never requested there, and the file itself for local ones.
+        /// </summary>
+        [DontSerialize]
+        public string PreviewPath => PathIsUrl ? DisplayThumbnail : Path;
 
         /// <summary>
         /// Gets or sets the sort order for the item.
