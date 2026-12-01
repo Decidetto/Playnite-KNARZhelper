@@ -83,6 +83,52 @@ namespace KNARZhelper.FilesCommon
             }
         }
 
+        /// <summary>
+        /// Streams the file at <paramref name="uri"/> to <paramref name="path"/> without holding it
+        /// in memory. A failed or cancelled download leaves no file at <paramref name="path"/>.
+        /// </summary>
+        /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="path">The file to write; an existing file is overwritten.</param>
+        /// <param name="cancellationToken">Token that aborts the request and the copy.</param>
+        public async Task DownloadToFileAsync(Uri uri, string path, CancellationToken cancellationToken = default)
+        {
+            if (_disposed)
+            {
+                InitHttpClient();
+            }
+
+            try
+            {
+                using (var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+                {
+                    response.EnsureSuccessStatusCode();
+
+                    using (var source = await response.Content.ReadAsStreamAsync())
+                    using (var target = File.Create(path))
+                    {
+                        await source.CopyToAsync(target, 81920, cancellationToken);
+                    }
+                }
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The download's own exception is the one that matters.
+                    Log.Error(ex, $"Error deleting partial download {path}");
+                }
+
+                throw;
+            }
+        }
+
         private void InitHttpClient(HttpClient httpClient = null)
         {
             _httpClient = httpClient ?? new HttpClient();

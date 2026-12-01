@@ -27,6 +27,12 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         public bool CanBeOpened => IsLocal;
 
         /// <summary>
+        /// Specifies if the screenshot can be copied or set as game media: everything but web videos.
+        /// </summary>
+        [DontSerialize]
+        public bool CanBeCopied => !PathIsUrl || VideoPath == null;
+
+        /// <summary>
         /// Specifies whether the screenshot's origin is local.
         /// </summary>
         [DontSerialize]
@@ -298,18 +304,21 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             }
         }
 
-        public void SetAs(Game game, FieldType mediaType = FieldType.Background)
+        /// <param name="file">Local copy of a web screenshot to use instead of <see cref="DisplayPath"/>.</param>
+        public void SetAs(Game game, FieldType mediaType = FieldType.Background, string file = null)
         {
-            if (!CanBeOpened)
+            if (file == null && !CanBeOpened)
             {
                 return;
             }
+
+            var source = file ?? DisplayPath;
 
             API.Instance.MainView.UIDispatcher.Invoke(delegate
             {
                 string ReplaceImage(string oldImage)
                 {
-                    var image = API.Instance.Database.AddFile(DisplayPath, game.Id);
+                    var image = API.Instance.Database.AddFile(source, game.Id);
                     API.Instance.Database.RemoveFile(oldImage);
                     return image;
                 }
@@ -329,7 +338,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                         break;
 
                     case FieldType.Logo:
-                        AddonInteractions.SetImageAsLogo(game, DisplayPath);
+                        AddonInteractions.SetImageAsLogo(game, source);
                         break;
 
                     default:
