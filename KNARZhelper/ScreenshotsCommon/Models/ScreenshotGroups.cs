@@ -66,8 +66,11 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// Unique identifier for the game. This is the name of the sub folder in the base path
         /// </param>
         /// <param name="createEmptyGroupOnError"></param>
-        public void CreateGroupsFromFiles(string basePath, Guid gameId, bool createEmptyGroupOnError = true)
+        /// <param name="load">Loads a group from a file; defaults to <see cref="ScreenshotGroup.CreateFromFile"/>.</param>
+        public void CreateGroupsFromFiles(string basePath, Guid gameId, bool createEmptyGroupOnError = true, Func<FileInfo, ScreenshotGroup> load = null)
         {
+            load = load ?? ScreenshotGroup.CreateFromFile;
+
             _basePath = basePath;
             _gameId = gameId;
 
@@ -109,7 +112,13 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             {
                 try
                 {
-                    var group = ScreenshotGroup.CreateFromFile(file);
+                    var group = load(file);
+
+                    // Callers sort and match groups by provider, so one file without it would hide the others.
+                    if (group != null && string.IsNullOrWhiteSpace(group.Provider?.Name))
+                    {
+                        throw new InvalidDataException("The group has no provider name.");
+                    }
 
                     if (group?.Screenshots?.Count > 0)
                     {
@@ -261,6 +270,13 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 .Concat(directory.EnumerateDirectories()
                     .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0)
                     .SelectMany(d => EnumerateFilesWithoutReparsePoints(d, searchPattern)));
+
+        /// <summary>
+        /// Groups of the provider, or all groups for default. A group without a provider (like the
+        /// message groups of <see cref="CreateGroupsFromFiles"/>) belongs to no provider.
+        /// </summary>
+        public IEnumerable<ScreenshotGroup> GroupsOfProvider(Guid providerId)
+            => this.Where(g => providerId == default || g.Provider?.Id == providerId);
 
         /// <summary>
         /// Resets the collection by clearing all groups.

@@ -66,7 +66,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         {
             var generated = false;
 
-            foreach (var group in this.Where(g => providerId == default || g.Provider.Id.Equals(providerId)))
+            foreach (var group in GroupsOfProvider(providerId))
             {
                 try
                 {
