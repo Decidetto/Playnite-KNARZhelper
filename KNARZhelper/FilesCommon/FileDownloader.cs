@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace KNARZhelper.FilesCommon
@@ -52,10 +53,11 @@ namespace KNARZhelper.FilesCommon
         /// The relative or absolute path to the directory including the filename to be used.
         /// </param>
         /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>FileInfo of the downloaded file</returns>
-        public async Task<FileInfo> DownloadFileAsync(string directoryPath, Uri uri)
+        public async Task<FileInfo> DownloadFileAsync(string directoryPath, Uri uri, CancellationToken cancellationToken = default)
         {
-            File.WriteAllBytes(directoryPath, await DownloadFileAsync(uri));
+            File.WriteAllBytes(directoryPath, await DownloadFileAsync(uri, cancellationToken));
 
             return new FileInfo(directoryPath);
         }
@@ -64,15 +66,67 @@ namespace KNARZhelper.FilesCommon
         /// Downloads a file asynchronously from the <paramref name="uri"/> and returns it as a byte array.
         /// </summary>
         /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>Byte array of the downloaded file</returns>
-        public async Task<byte[]> DownloadFileAsync(Uri uri)
+        public async Task<byte[]> DownloadFileAsync(Uri uri, CancellationToken cancellationToken = default)
         {
             if (_disposed)
             {
                 InitHttpClient();
             }
 
-            return await _httpClient.GetByteArrayAsync(uri);
+            using (var response = await _httpClient.GetAsync(uri, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+
+                return await response.Content.ReadAsByteArrayAsync();
+            }
+        }
+
+        /// <summary>
+        /// Streams the file at <paramref name="uri"/> to <paramref name="path"/> without holding it
+        /// in memory. A failed or cancelled download leaves no file at <paramref name="path"/>.
+        /// </summary>
+        /// <param name="uri">The URI for the file to download.</param>
+        /// <param name="path">The file to write; an existing file is overwritten.</param>
+        /// <param name="cancellationToken">Token that aborts the request and the copy.</param>
+        public async Task DownloadToFileAsync(Uri uri, string path, CancellationToken cancellationToken = default)
+        {
+            if (_disposed)
+            {
+                InitHttpClient();
+            }
+
+            try
+            {
+                using (var response = await _httpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+                {
+                    response.EnsureSuccessStatusCode();
+
+                    using (var source = await response.Content.ReadAsStreamAsync())
+                    using (var target = File.Create(path))
+                    {
+                        await source.CopyToAsync(target, 81920, cancellationToken);
+                    }
+                }
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(path))
+                    {
+                        File.Delete(path);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // The download's own exception is the one that matters.
+                    Log.Error(ex, $"Error deleting partial download {path}");
+                }
+
+                throw;
+            }
         }
 
         private void InitHttpClient(HttpClient httpClient = null)

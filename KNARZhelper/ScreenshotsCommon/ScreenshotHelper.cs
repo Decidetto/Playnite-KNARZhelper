@@ -78,7 +78,7 @@ namespace KNARZhelper.ScreenshotsCommon
                 return false;
             }
 
-            var directoryInfo = GetDownloadPath(gameId: gameId, providerId: providerId);
+            var directoryInfo = GetDownloadPath(gameId: gameId, providerId: providerId, createDir: false);
 
             if (directoryInfo is null || !directoryInfo.Exists)
             {
@@ -119,15 +119,16 @@ namespace KNARZhelper.ScreenshotsCommon
         /// <param name="gameId">Id of the game</param>
         /// <param name="providerId">Id of the provider</param>
         /// <param name="groupId">Id of the group</param>
+        /// <param name="createDir">Creates the provider folder if it doesn't exist; otherwise the result is empty then</param>
         /// <returns>The generated file name</returns>
-        internal static string GenerateFileName(Guid gameId, Guid providerId, Guid groupId)
+        internal static string GenerateFileName(Guid gameId, Guid providerId, Guid groupId, bool createDir = true)
         {
             if (!IsScreenshotUtilitiesInstalled)
             {
                 return string.Empty;
             }
 
-            var directoryInfo = GetDownloadPath(gameId: gameId, providerId: providerId);
+            var directoryInfo = GetDownloadPath(gameId: gameId, providerId: providerId, createDir: createDir);
 
             return directoryInfo is null || !directoryInfo.Exists ? string.Empty : Path.Combine(directoryInfo.FullName, $"{groupId}.json");
         }
@@ -149,7 +150,9 @@ namespace KNARZhelper.ScreenshotsCommon
             categoryName = string.IsNullOrEmpty(categoryName) ? providerName : categoryName;
             categoryId = categoryId == default ? providerId : categoryId;
 
-            var screenshotGroup = ScreenshotGroup.CreateFromFile(new FileInfo(GenerateFileName(game.Id, providerId, categoryId)));
+            // Only saving creates the folder, so a provider that finds nothing leaves no empty folder.
+            var fileName = GenerateFileName(game.Id, providerId, categoryId, createDir: false);
+            var screenshotGroup = string.IsNullOrEmpty(fileName) ? null : ScreenshotGroup.CreateFromFile(new FileInfo(fileName));
 
             if (screenshotGroup == null)
             {

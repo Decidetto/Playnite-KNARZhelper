@@ -1,4 +1,5 @@
 ﻿using Playnite.SDK.Models;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace KNARZhelper.ScreenshotsCommon
@@ -38,8 +39,9 @@ namespace KNARZhelper.ScreenshotsCommon
         /// files as those are handled by the main Screenshot Utilities addon.
         /// </summary>
         /// <param name="game">Game to clean up</param>
+        /// <param name="cancellationToken">Cancelled when the result is no longer needed</param>
         /// <returns>True if something was cleaned up</returns>
-        Task<bool> CleanUpAsync(Game game);
+        Task<bool> CleanUpAsync(Game game, CancellationToken cancellationToken);
 
         /// <summary>
         /// Asynchronous method to add screenshots to a game. This method gets called when the
@@ -55,8 +57,11 @@ namespace KNARZhelper.ScreenshotsCommon
         /// <param name="forceUpdate">
         /// When true the screenshots should always be refreshed, ignoring "daysSinceLastUpdate"
         /// </param>
+        /// <param name="cancellationToken">
+        /// Cancelled when the result is no longer needed. Pass it to every request.
+        /// </param>
         /// <returns>True if new screenshots were added.</returns>
-        Task<bool> GetScreenshotsAsync(Game game, int daysSinceLastUpdate, bool forceUpdate);
+        Task<bool> GetScreenshotsAsync(Game game, int daysSinceLastUpdate, bool forceUpdate, CancellationToken cancellationToken);
 
         /// <summary>
         /// Synchronous method to provide search results for a given search term or game. This is
@@ -82,18 +87,22 @@ namespace KNARZhelper.ScreenshotsCommon
         /// Game identifier of the search result the user selected. This should have the information
         /// needed to unambiguously get screenshots for the game.
         /// </param>
+        /// <param name="cancellationToken">
+        /// Cancelled when the result is no longer needed. Pass it to every request.
+        /// </param>
         /// <returns>True if new screenshots were added.</returns>
-        Task<bool> GetScreenshotsManualAsync(Game game, string gameIdentifier);
+        Task<bool> GetScreenshotsManualAsync(Game game, string gameIdentifier, CancellationToken cancellationToken);
 
         /// <summary>
         /// Handles logic to be performed when a game has stopped.
         /// </summary>
         /// <param name="game">The game instance that has stopped. Cannot be null.</param>
+        /// <param name="cancellationToken">Cancelled when the result is no longer needed</param>
         /// <returns>
         /// A task that represents the asynchronous operation. The task result is <see
         /// langword="true"/> if changes were made that require a reload of the screenshot viewers.;
         /// otherwise, <see langword="false"/>.
         /// </returns>
-        Task<bool> HandleGameStoppedAsync(Game game);
+        Task<bool> HandleGameStoppedAsync(Game game, CancellationToken cancellationToken);
     }
 }

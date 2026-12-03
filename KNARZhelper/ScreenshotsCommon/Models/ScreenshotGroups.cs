@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 
 namespace KNARZhelper.ScreenshotsCommon.Models
 {
@@ -14,6 +13,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
     /// </summary>
     public partial class ScreenshotGroups : ObservableCollection<ScreenshotGroup>
     {
+        private string _basePath;
         private Guid _gameId;
 
         /// <summary>
@@ -50,12 +50,6 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         public bool HasScreenshots => ScreenshotCount > 0;
 
         /// <summary>
-        /// Specifies whether all screenshots in all groups have been downloaded.
-        /// </summary>
-        [DontSerialize]
-        public bool IsEverythingDownloaded => !this.Any(g => g.Screenshots.Any(s => !s.IsDownloaded || string.IsNullOrEmpty(s.DownloadedThumbnailPath)));
-
-        /// <summary>
         /// Number of screenshots in all groups
         /// </summary>
         [DontSerialize]
@@ -72,8 +66,12 @@ namespace KNARZhelper.ScreenshotsCommon.Models
         /// Unique identifier for the game. This is the name of the sub folder in the base path
         /// </param>
         /// <param name="createEmptyGroupOnError"></param>
-        public void CreateGroupsFromFiles(string basePath, Guid gameId, bool createEmptyGroupOnError = true)
+        /// <param name="load">Loads a group from a file; defaults to <see cref="ScreenshotGroup.CreateFromFile"/>.</param>
+        public void CreateGroupsFromFiles(string basePath, Guid gameId, bool createEmptyGroupOnError = true, Func<FileInfo, ScreenshotGroup> load = null)
         {
+            load = load ?? ScreenshotGroup.CreateFromFile;
+
+            _basePath = basePath;
             _gameId = gameId;
 
             if (gameId == Guid.Empty)
@@ -86,7 +84,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 return;
             }
 
-            var path = ScreenshotHelper.GetDownloadPath(basePath, gameId);
+            var path = ScreenshotHelper.GetDownloadPath(basePath, gameId, createDir: false);
 
             if (!path.Exists)
             {
@@ -98,7 +96,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 return;
             }
 
-            var files = path.EnumerateFiles("*.json", SearchOption.AllDirectories);
+            var files = EnumerateFilesWithoutReparsePoints(path, "*.json");
 
             if (!files.Any())
             {
@@ -114,7 +112,13 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             {
                 try
                 {
-                    var group = ScreenshotGroup.CreateFromFile(file);
+                    var group = load(file);
+
+                    // Callers sort and match groups by provider, so one file without it would hide the others.
+                    if (group != null && string.IsNullOrWhiteSpace(group.Provider?.Name))
+                    {
+                        throw new InvalidDataException("The group has no provider name.");
+                    }
 
                     if (group?.Screenshots?.Count > 0)
                     {
@@ -129,70 +133,150 @@ namespace KNARZhelper.ScreenshotsCommon.Models
             }
         }
 
+        /// <summary>
+        /// Deletes every file in the game folder of the base path captured by
+        /// <see cref="CreateGroupsFromFiles"/> that is neither a JSON file nor a cached thumbnail.
+        /// Only that folder is enumerated and reparse points (junctions, symlinks) are never
+        /// followed, so paths from the JSON never cause a delete elsewhere. A file that can't be
+        /// deleted is logged and skipped.
+        /// </summary>
+        /// <returns>True if any file was deleted.</returns>
         public bool DeleteOrphanedFiles()
         {
-            var deleted = false;
-
-            if (_gameId == Guid.Empty)
+            if (_gameId == Guid.Empty || string.IsNullOrEmpty(_basePath))
             {
-                return deleted;
+                return false;
             }
 
             try
             {
-                var directoryInfo = ScreenshotHelper.GetDownloadPath(gameId: _gameId, createDir: false);
+                var directoryInfo = ScreenshotHelper.GetDownloadPath(_basePath, _gameId, createDir: false);
 
-                if (directoryInfo is null
-                    || !directoryInfo.Exists
-                    || !directoryInfo.FullName.Contains(_gameId.ToString())
-                    || !directoryInfo.FullName.Contains(ScreenshotHelper.ScreenshotUtilitiesId.ToString()))
+                if (directoryInfo is null || !directoryInfo.Exists)
                 {
                     return false;
                 }
 
-                var filesToKeep = new HashSet<string>();
+                var root = directoryInfo.FullName.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
 
-                foreach (var group in this)
+                var filesToKeep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var thumbnailPath in this.SelectMany(g => g.Screenshots)
+                    .Select(s => s.DownloadedThumbnailPath)
+                    .Where(p => !string.IsNullOrEmpty(p)))
                 {
-                    filesToKeep.UnionWith(group.Screenshots.Where(s => !string.IsNullOrEmpty(s.DownloadedThumbnailPath)).Select(s => s.DownloadedThumbnailPath));
-
-                    filesToKeep.UnionWith(group.Screenshots.Where(s => !string.IsNullOrEmpty(s.DownloadedPath)).Select(s => s.DownloadedPath));
-                }
-
-                var files = directoryInfo.EnumerateFiles("*", SearchOption.AllDirectories).Where(f => f.Extension != ".json").ToList();
-
-                if (!files.Any())
-                {
-                    return false;
-                }
-
-                var result = false;
-
-                foreach (var file in files)
-                {
-                    if (filesToKeep == null || !filesToKeep.Any(f => file.FullName.Equals(f)))
+                    try
                     {
-                        file.Delete();
-
-                        result = true;
+                        filesToKeep.Add(Path.GetFullPath(thumbnailPath));
+                    }
+                    catch (Exception ex)
+                    {
+                        // A malformed path names no file, so it keeps nothing; the rest of the cleanup still runs.
+                        Log.Error(ex, $"Invalid thumbnail path {thumbnailPath}");
                     }
                 }
 
-                if (result)
+                var orphans = EnumerateFilesWithoutReparsePoints(directoryInfo, "*")
+                    .Where(f => !f.Extension.Equals(".json", StringComparison.OrdinalIgnoreCase)
+                        && !filesToKeep.Contains(f.FullName)
+                        && f.FullName.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                var deleted = false;
+
+                foreach (var orphan in orphans)
                 {
-                    // We wait a bit to ensure the file system has updated
-                    Task.Delay(TimeSpan.FromMilliseconds(100));
+                    try
+                    {
+                        orphan.Delete();
+                        deleted = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Error(ex, $"Failed to delete {orphan.FullName}");
+                    }
                 }
 
-                return result;
+                return deleted;
             }
             catch (Exception ex)
             {
                 Log.Error(ex);
+
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Checks the saved JSON files of a game, including its provider subfolders, without
+        /// creating the game folder or following reparse points. Doesn't log: the job that loads
+        /// the same files logs their errors.
+        /// </summary>
+        /// <param name="basePath">Add-on data path containing a folder for each game.</param>
+        /// <param name="gameId">Unique identifier for the game.</param>
+        /// <param name="load">Loads a group from a file; defaults to <see cref="ScreenshotGroup.CreateFromFile"/>.</param>
+        /// <returns>
+        /// True only if there is at least one JSON file and every one loads as a group without
+        /// screenshots. No saved data or a file that fails to load gives false.
+        /// </returns>
+        public static bool SavedListsNoScreenshots(string basePath, Guid gameId, Func<FileInfo, ScreenshotGroup> load = null)
+        {
+            // An empty base path would make GetDownloadPath ask the Playnite API and log on failure.
+            if (string.IsNullOrEmpty(basePath) || gameId == Guid.Empty)
+            {
+                return false;
             }
 
-            return deleted;
+            load = load ?? ScreenshotGroup.CreateFromFile;
+
+            try
+            {
+                var path = ScreenshotHelper.GetDownloadPath(basePath, gameId, createDir: false);
+
+                // A game folder that is a reparse point counts as unknown, like the ones below it.
+                if (path is null || !path.Exists || (path.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    return false;
+                }
+
+                var anyFile = false;
+
+                foreach (var file in EnumerateFilesWithoutReparsePoints(path, "*.json"))
+                {
+                    var group = load(file);
+
+                    if (group?.Screenshots is null || group.Screenshots.Count > 0)
+                    {
+                        return false;
+                    }
+
+                    anyFile = true;
+                }
+
+                return anyFile;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
+
+        /// <summary>
+        /// Enumerates the files of the directory and its subdirectories without descending into
+        /// reparse points, which could lead outside the directory.
+        /// </summary>
+        private static IEnumerable<FileInfo> EnumerateFilesWithoutReparsePoints(DirectoryInfo directory, string searchPattern)
+            => directory.EnumerateFiles(searchPattern)
+                .Concat(directory.EnumerateDirectories()
+                    .Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0)
+                    .SelectMany(d => EnumerateFilesWithoutReparsePoints(d, searchPattern)));
+
+        /// <summary>
+        /// Groups of the provider, or all groups for default. A group without a provider (like the
+        /// message groups of <see cref="CreateGroupsFromFiles"/>) belongs to no provider.
+        /// </summary>
+        public IEnumerable<ScreenshotGroup> GroupsOfProvider(Guid providerId)
+            => this.Where(g => providerId == default || g.Provider?.Id == providerId);
 
         /// <summary>
         /// Resets the collection by clearing all groups.

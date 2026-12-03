@@ -2,6 +2,7 @@
 using System;
 using System.Net;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace KNARZhelper
@@ -39,8 +40,9 @@ namespace KNARZhelper
         /// <param name="apiName">API name for the error message</param>
         /// <param name="encoding">the encoding to use</param>
         /// <param name="body">the body to send to the api</param>
+        /// <param name="cancellationToken">Token that aborts the request.</param>
         /// <returns>Deserialized JSON result</returns>
-        internal static async Task<T> GetJsonFromApiAsync<T>(string apiUrl, string apiName, Encoding encoding = null, string body = "")
+        internal static async Task<T> GetJsonFromApiAsync<T>(string apiUrl, string apiName, Encoding encoding = null, string body = "", CancellationToken cancellationToken = default)
         {
             try
             {
@@ -60,23 +62,40 @@ namespace KNARZhelper
 
                 var task = default(Task<string>);
 
-                if (body.Length == 0)
-                {
-                    task = client.DownloadStringTaskAsync(uri);
-                }
-                else
-                {
-                    client.Headers.Add("Content-Type", "application/json");
+                cancellationToken.ThrowIfCancellationRequested();
 
-                    task = client.UploadStringTaskAsync(uri, body);
-                }
+                using (cancellationToken.Register(client.CancelAsync))
+                {
+                    if (body.Length == 0)
+                    {
+                        task = client.DownloadStringTaskAsync(uri);
+                    }
+                    else
+                    {
+                        client.Headers.Add("Content-Type", "application/json");
 
-                pageSource = await Task.WhenAny(task, Task.Delay(10000)) == task
-                    ? task.Result
-                    : throw new Exception(
-                        $"Timeout loading data from {apiName} - {apiUrl}");
+                        task = client.UploadStringTaskAsync(uri, body);
+                    }
+
+                    if (await Task.WhenAny(task, Task.Delay(10000, cancellationToken)) != task)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        throw new Exception($"Timeout loading data from {apiName} - {apiUrl}");
+                    }
+
+                    pageSource = await task;
+                }
 
                 return JsonConvert.DeserializeObject<T>(pageSource);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (WebException ex) when (ex.Status == WebExceptionStatus.RequestCanceled && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
             }
             catch (Exception ex)
             {
