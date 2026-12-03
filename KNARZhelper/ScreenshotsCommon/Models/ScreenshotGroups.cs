@@ -84,7 +84,7 @@ namespace KNARZhelper.ScreenshotsCommon.Models
                 return;
             }
 
-            var path = ScreenshotHelper.GetDownloadPath(basePath, gameId);
+            var path = ScreenshotHelper.GetDownloadPath(basePath, gameId, createDir: false);
 
             if (!path.Exists)
             {
